@@ -1970,29 +1970,115 @@
         }
       }
 
-      // =========================================================================
-      // FREE-FOR-ALL AI BOT CONTROLLER (FIGHTS PLAYER & OTHER BOTS + HIDES)
-      // =========================================================================
-      function findNearestEnemy(bot, maxRange = 1050) {
-        let best = null;
-        let bestD = maxRange;
-        for (const other of state.fighters) {
-          if (other.id === bot.id) continue;
-          const d = dist(bot.x, bot.y, other.x, other.y);
-          const effectiveRange = other.isStealthed && other.revealTimer <= 0 ? 150 : maxRange;
-          if (d <= effectiveRange && d < bestD) {
-            if (!segmentHitsObstacle(bot.x, bot.y, other.x, other.y)) {
-              best = other;
-              bestD = d;
-            }
-          }
-        }
-        return best;
-      }
+      // ==========================================
+// EMZY GAMES — BOT COUNT & WEAKER BOT TUNING
+// ==========================================
 
-      function findNearestBush(bot, maxRange = 360) {
-        let best = null;
-        let bestD = maxRange;
+const BOT_BALANCE = {
+  soloBotCount: 3,
+  multiplayerBotCount: 0,
+  maxHumans: 4,
+  speedMultiplier: 0.65,   // 65% of normal/human movement speed
+  damageMultiplier: 0.55,  // 55% of human shot/hit damage
+  maxHpMultiplier: 0.65    // 65% of human max health
+};
+
+function getTargetBotCount(humanCount) {
+  const clampedHumans = Math.min(Math.max(Number(humanCount) || 0, 0), BOT_BALANCE.maxHumans);
+  return clampedHumans === 1 ? BOT_BALANCE.soloBotCount : BOT_BALANCE.multiplayerBotCount;
+}
+
+function applyWeakerBotStats(bot, referenceHuman = null) {
+  if (!bot || bot.isHuman) return bot;
+
+  bot.isBot = true;
+
+  // Tone down movement speed
+  if (typeof bot.speed === "number") {
+    bot.baseSpeed = bot.baseSpeed || bot.speed;
+    bot.speed = bot.baseSpeed * BOT_BALANCE.speedMultiplier;
+  }
+  if (typeof bot.moveSpeed === "number") {
+    bot.baseMoveSpeed = bot.baseMoveSpeed || bot.moveSpeed;
+    bot.moveSpeed = bot.baseMoveSpeed * BOT_BALANCE.speedMultiplier;
+  }
+
+  // Tone down damage
+  if (typeof bot.damage === "number") {
+    bot.baseDamage = bot.baseDamage || bot.damage;
+    bot.damage = bot.baseDamage * BOT_BALANCE.damageMultiplier;
+  }
+
+  // Tone down max HP & current HP so bots feel fair against humans
+  const humanMaxHp = referenceHuman?.maxHp || bot.baseMaxHp || bot.maxHp;
+  if (typeof humanMaxHp === "number") {
+    bot.baseMaxHp = bot.baseMaxHp || humanMaxHp;
+    bot.maxHp = Math.max(10, Math.round(humanMaxHp * BOT_BALANCE.maxHpMultiplier));
+    bot.hp = Math.min(bot.hp ?? bot.maxHp, bot.maxHp);
+  }
+
+  return bot;
+}
+
+/**
+ * Syncs state.fighters to:
+ * - 3 weaker bots when 1 human is playing
+ * - 0 bots when 2 or more humans are connected
+ *
+ * @param {number} humanCount - Active human players (1 to 4)
+ * @param {Function} [createBotFn] - Optional existing bot factory(index) -> bot object
+ */
+function syncMatchBots(humanCount, createBotFn) {
+  if (typeof state === "undefined" || !Array.isArray(state.fighters)) {
+    return [];
+  }
+
+  const humans = state.fighters.filter((f) => Boolean(f && f.isHuman));
+  const primaryHuman = humans[0] || null;
+  const desiredBots = getTargetBotCount(humanCount || humans.length);
+
+  // Keep existing bots up to desiredBots and weaken them; drop any extras
+  const existingBots = state.fighters
+    .filter((f) => f && !f.isHuman)
+    .slice(0, desiredBots)
+    .map((bot) => applyWeakerBotStats(bot, primaryHuman));
+
+  // Spawn missing bots if needed (up to 3 in solo mode)
+  for (let i = existingBots.length; i < desiredBots; i++) {
+    const spawnX = primaryHuman ? primaryHuman.x + 260 + i * 90 : 300 + i * 110;
+    const spawnY = primaryHuman ? primaryHuman.y - 140 + (i % 2) * 160 : 240;
+
+    const newBot = typeof createBotFn === "function"
+      ? createBotFn(i)
+      : {
+          id: `bot_${i + 1}`,
+          name: `BOT-${i + 1}`,
+          isHuman: false,
+          isBot: true,
+          x: spawnX,
+          y: spawnY,
+          vx: 0,
+          vy: 0,
+          speed: 145,
+          damage: 10,
+          hp: 65,
+          maxHp: 65,
+          isStealthed: false,
+          revealTimer: 0
+        };
+
+    existingBots.push(applyWeakerBotStats(newBot, primaryHuman));
+  }
+
+  // Rebuild state.fighters with humans + exact bot count (3 for 1 human, 0 for 2+ humans)
+  state.fighters = [...humans, ...existingBots];
+  return existingBots;
+}
+
+// Call this whenever a match starts or a human player joins/leaves:
+// Example: syncMatchBots(1);  -> 3 weaker bots
+// Example: syncMatchBots(2);  -> 0 bots
+      
         for (const b of state.bushes) {
           const d = dist(bot.x, bot.y, b.x, b.y);
           if (d < bestD) {
