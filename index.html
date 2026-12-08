@@ -2074,10 +2074,6 @@ function syncMatchBots(humanCount, createBotFn) {
   return existingBots;
 }
 
-// Call this whenever a match starts or a human player joins/leaves:
-// Example: syncMatchBots(1);  -> 3 weaker bots
-// Example: syncMatchBots(2);  -> 0 bots
-      
         for (const b of state.bushes) {
           const d = dist(bot.x, bot.y, b.x, b.y);
           if (d < bestD) {
